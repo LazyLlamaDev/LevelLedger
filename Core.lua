@@ -7,6 +7,7 @@
 local _, ns = ...
 
 local char, cur
+local useKey
 local busy -- "Vendor", "Mailbox", ... while such a window is open
 local playedBase, playedAt, silentUntil
 
@@ -201,15 +202,25 @@ local IDLE = {
 
 local questTitle
 local handlers = {}
+local charKey -- the key `char` is saved under
+
+-- Points `char` and `cur` at the logged-in character's record.
+useKey = function()
+  local key = ns.charKey()
+  char = LevelLedgerDB[key] or { levels = {} }
+  LevelLedgerDB[key] = char
+  charKey = key
+  char.class = select(2, UnitClass("player"))
+  cur = ns.level(UnitLevel("player"))
+  fightKills = {}
+end
 
 function handlers.ADDON_LOADED(name)
   if name ~= "LevelLedger" then return end
   LevelLedgerDB = LevelLedgerDB or {}
-  local key = ns.charKey()
-  char = LevelLedgerDB[key] or { levels = {} }
-  LevelLedgerDB[key] = char
-  char.class = select(2, UnitClass("player"))
-  cur = ns.level(UnitLevel("player"))
+  LevelLedgerSettings = LevelLedgerSettings or {}
+  ns.fixKeys()
+  useKey()
   -- Hide the /played chat lines only when this addon asked for them.
   local display = ChatFrame_DisplayTimePlayed
   ChatFrame_DisplayTimePlayed = function(...)
@@ -219,7 +230,16 @@ function handlers.ADDON_LOADED(name)
   C_Timer.NewTicker(1, tick)
 end
 
+-- The realm can be missing at load time and known later: check again once the world is up.
+local function recheckKey()
+  if not charKey then return end
+  if ns.fixKeys() > 0 or ns.charKey() ~= charKey then useKey() end
+end
+
+function handlers.PLAYER_LOGIN() recheckKey() end
+
 function handlers.PLAYER_ENTERING_WORLD(login, reload)
+  recheckKey()
   if login or reload then C_Timer.After(2, requestPlayed) end
 end
 
@@ -399,7 +419,118 @@ f:SetScript("OnEvent", function(_, e, ...)
   else handlers[e](...) end
 end)
 
--- All tracked characters, "Name-Realm" sorted.
+-- Character keys are "Name-Realm". On WoW Forever the realm API started answering "" (seen from 2026-11-20), which
+-- saved every character a second time as "Name-". So the realm comes from the game, else the last realm the game
+-- named (LevelLedgerSettings.realm), else the realm most saved characters are on. A key never has an empty realm.
+local function split(k)
+  local name, realm = k:match("^(.-)%-(.*)$") -- names have no "-", realms can ("Azjol-Nerub")
+  if not name then return k, "" end
+  return name, realm
+end
+
+local function apiRealm()
+  local r = GetRealmName and GetRealmName()
+  if r == nil or secret(r) or type(r) ~= "string" or r == "" then return nil end
+  return r
+end
+
+local function savedRealm()
+  local count, best, bn = {}, nil, 0
+  for k in pairs(LevelLedgerDB or {}) do
+    local _, r = split(k)
+    if r ~= "" then count[r] = (count[r] or 0) + 1 end
+  end
+  for r, n in pairs(count) do
+    if n > bn or (n == bn and r < best) then best, bn = r, n end
+  end
+  return best
+end
+
+function ns.realm()
+  local settings = LevelLedgerSettings or {}
+  local r = apiRealm()
+  if r then
+    settings.realm = r
+    return r
+  end
+  return settings.realm or savedRealm()
+end
+
+-- Without any known realm (first login ever and the game names none) the key is the bare name;
+-- ns.fixKeys() moves it to "Name-Realm" as soon as a realm is known.
+function ns.charKey()
+  local name, r = UnitName("player"), ns.realm()
+  return r and (name .. "-" .. r) or name
+end
+
+-- Adds every number of b into a (nested tables: time per zone/activity, XP entries, deaths per zone).
+local function addInto(a, b)
+  for k, v in pairs(b) do
+    if type(v) == "table" then
+      if type(a[k]) ~= "table" then a[k] = {} end
+      addInto(a[k], v)
+    elseif type(v) == "number" then
+      a[k] = (tonumber(a[k]) or 0) + v
+    elseif a[k] == nil then
+      a[k] = v
+    end
+  end
+end
+
+local function earliest(a, b) if a and b then return math.min(a, b) end return a or b end
+local function latest(a, b) if a and b then return math.max(a, b) end return a or b end
+
+-- One level tracked under two keys: tracked time, XP and deaths add up (they come from different sessions);
+-- /played on the level is the game's running total, so the bigger value is the right one.
+local function mergeLevel(a, b)
+  a.started = earliest(a.started, b.started)
+  a.reached = latest(a.reached, b.reached)
+  a.played = latest(a.played, b.played)
+  for _, f in ipairs({ "t", "x", "deaths" }) do
+    a[f] = a[f] or {}
+    addInto(a[f], b[f] or {})
+  end
+  if b.deathLog then
+    local log = a.deathLog or {}
+    for _, d in ipairs(b.deathLog) do log[#log + 1] = d end
+    table.sort(log, function(p, q) return (p.time or 0) < (q.time or 0) end)
+    a.deathLog = log
+  end
+end
+
+-- Merges the character record `from` into `into`.
+function ns.mergeChar(into, from)
+  into.levels = into.levels or {}
+  for lvl, l in pairs(from.levels or {}) do
+    if into.levels[lvl] then mergeLevel(into.levels[lvl], l) else into.levels[lvl] = l end
+  end
+  into.played = latest(into.played, from.played)
+  for k, v in pairs(from) do
+    if into[k] == nil then into[k] = v end
+  end
+  return into
+end
+
+-- Moves every key without a realm ("Name-" or "Name") to "Name-<realm>", merging it with the record already there.
+-- Returns how many keys it moved; 0 when nothing needed fixing (or no realm is known yet).
+function ns.fixKeys()
+  local realm = ns.realm()
+  if not realm then return 0 end
+  local bad = {}
+  for k in pairs(LevelLedgerDB) do
+    local _, r = split(k)
+    if r == "" then bad[#bad + 1] = k end
+  end
+  for _, k in ipairs(bad) do
+    local target = split(k) .. "-" .. realm
+    local from = LevelLedgerDB[k]
+    LevelLedgerDB[k] = nil
+    if LevelLedgerDB[target] then ns.mergeChar(LevelLedgerDB[target], from) else LevelLedgerDB[target] = from end
+  end
+  return #bad
+end
+
+-- All tracked characters, sorted.
 function ns.chars()
   local list = {}
   for k in pairs(LevelLedgerDB) do list[#list + 1] = k end
@@ -407,7 +538,14 @@ function ns.chars()
   return list
 end
 
-function ns.charKey() return UnitName("player") .. "-" .. GetRealmName() end
+-- Name shown for a key: just the character name; the realm only when two characters share a name.
+function ns.charName(key)
+  local name, realm = split(key)
+  for k in pairs(LevelLedgerDB) do
+    if k ~= key and split(k) == name and realm ~= "" then return name .. " (" .. realm .. ")" end
+  end
+  return name
+end
 
 -- Sums values matching every filter, grouped by one dimension, biggest first.
 -- measure: "time" or "xp". split: optional second dimension, summed into row.parts.

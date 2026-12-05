@@ -625,13 +625,13 @@ end
 function ns.refresh()
   if not frame or not frame:IsShown() then return end
   local m, lines = view.measure, view.mode == "lines"
-  view.char = view.char or ns.charKey()
+  if not (view.char and LevelLedgerDB[view.char]) then view.char = ns.charKey() end
   if not has(m, view.by) then view.by = "zone" end
   local axis = lines and "level" or view.by
   if view.split and (view.split == axis or not has(m, view.split)) then view.split = nil end
 
   -- header + filter bar
-  ui.char:Set(view.char, view.char, false)
+  ui.char:Set(view.char, ns.charName(view.char), false)
   local c = char()
   local lo, hi = levelRange(c)
   ui.summary:SetText(("Level %d   ·   /played %s   ·   tracked levels %d-%d"):format(hi, c.played and fmtTime(c.played) or "?", lo, hi))
@@ -728,7 +728,7 @@ local function build()
     for _, k in ipairs(ns.chars()) do
       local lv = 0
       for l in pairs(LevelLedgerDB[k].levels) do if l > lv then lv = l end end
-      opts[#opts + 1] = { k, k, "level " .. lv }
+      opts[#opts + 1] = { k, ns.charName(k), "level " .. lv }
     end
     return opts
   end, function(k)

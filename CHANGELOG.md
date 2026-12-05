@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.2.6
+- Fix: characters no longer show up twice (e.g. "Kapitalisten" next to "Kapitalisten-Realm"). The WoW Forever client sometimes reports no realm name; Level Ledger now remembers your realm and never saves a character without it.
+- Existing duplicates are merged automatically on login: time, XP, kills, quests and deaths are added together, /played per level keeps the right total.
+- The character dropdown shows just the character name, without the realm (the realm is only added when two characters share a name).
+
 ## v0.2.5
 - Checked against the new WoW Forever client build (1.60.1.71139); Interface stays 16001.
 - Fixed a Lua error on WoW Forever when the game hides your AFK, combat or movement state from addons ("attempt to perform boolean test on a secret boolean value"). A hidden state now counts as not active, so that second falls into the next activity.

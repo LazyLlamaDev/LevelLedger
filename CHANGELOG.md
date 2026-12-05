@@ -1,6 +1,7 @@
 # Changelog
 
 ## v0.2.6
+- Checked against the new WoW Forever client build (1.60.1.71309); Interface stays 16001.
 - Fix: characters no longer show up twice (e.g. "Kapitalisten" next to "Kapitalisten-Realm"). The WoW Forever client sometimes reports no realm name; Level Ledger now remembers your realm and never saves a character without it.
 - Existing duplicates are merged automatically on login: time, XP, kills, quests and deaths are added together, /played per level keeps the right total.
 - The character dropdown shows just the character name, without the realm (the realm is only added when two characters share a name).

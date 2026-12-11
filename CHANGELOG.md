@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.2.7
+- Checked against the new WoW Forever client build (1.60.1.71346); Interface stays 16001.
+
 ## v0.2.6
 - Checked against the new WoW Forever client build (1.60.1.71309); Interface stays 16001.
 - Fix: characters no longer show up twice (e.g. "Kapitalisten" next to "Kapitalisten-Realm"). The WoW Forever client sometimes reports no realm name; Level Ledger now remembers your realm and never saves a character without it.
